@@ -1,6 +1,7 @@
 import { motion } from "framer-motion";
 import { BookOpen, Download, ExternalLink } from "lucide-react";
 import PageShell from "../Components/Layout/PageShell";
+import PdfViewer from "../Components/PdfViewer";
 import scientificBookPdf from "../pdfs/_FMTU41_Updated_Medical_Guidelines_Scientific Book.pdf";
 
 const BOOK_TITLE = "Scientific Book of confrence 41";
@@ -97,18 +98,7 @@ export default function ScientificBook() {
                 </div>
               </div>
 
-              <div
-                className="overflow-hidden rounded-xl border border-[#B59410]/40 bg-[#000c18]/70"
-                style={{
-                  boxShadow: "inset 0 0 0 1px rgba(181,148,16,0.12), 0 8px 24px rgba(0,0,0,0.35)",
-                }}
-              >
-                <iframe
-                  title={BOOK_TITLE}
-                  src={`${scientificBookPdf}#view=FitH`}
-                  className="h-[58vh] w-full bg-[#000c18] sm:h-[62vh] md:h-[66vh]"
-                />
-              </div>
+              <PdfViewer file={scientificBookPdf} title={BOOK_TITLE} />
             </div>
           </div>
         </div>
