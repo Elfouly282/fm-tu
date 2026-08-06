@@ -1,10 +1,19 @@
+import { BrowserRouter, Route, Routes } from "react-router-dom";
 import Hero from "./Components/Hero";
+import Agenda from "./Pages/Agenda";
+import PreviousConferences from "./Pages/PreviousConferences";
+import ScientificBook from "./Pages/ScientificBook";
 
 function App() {
   return (
-    <>
-      <Hero />
-    </>
+    <BrowserRouter>
+      <Routes>
+        <Route path="/" element={<Hero />} />
+        <Route path="/agenda" element={<Agenda />} />
+        <Route path="/previous-conferences" element={<PreviousConferences />} />
+        <Route path="/scientific-book" element={<ScientificBook />} />
+      </Routes>
+    </BrowserRouter>
   );
 }
 
