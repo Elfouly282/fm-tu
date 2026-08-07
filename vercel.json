@@ -1,0 +1,15 @@
+{
+  "rewrites": [
+    {
+      "source": "/((?!api/).*)",
+      "destination": "/index.html"
+    }
+  ],
+  "functions": {
+    "api/send-certificates.js": {
+      "includeFiles": "src/pdfs/Certificate*.pdf",
+      "maxDuration": 300,
+      "memory": 1024
+    }
+  }
+}
