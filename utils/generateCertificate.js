@@ -1,7 +1,8 @@
 import fs from "fs/promises";
 import os from "os";
 import path from "path";
-import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
+import fontkit from "@pdf-lib/fontkit";
+import { PDFDocument, rgb } from "pdf-lib";
 
 const NAME_X = 745.56;
 const NAME_Y = 470;
@@ -10,12 +11,21 @@ const MIN_FONT_SIZE = 16;
 const MAX_TEXT_WIDTH = 1000;
 const TEXT_COLOR = rgb(0, 0, 0);
 
+const CAIRO_BOLD_PATH = path.join(
+  process.cwd(),
+  "src",
+  "fonts",
+  "Cairo-Bold.ttf"
+);
+
 export async function generateCertificate(templateDoc, studentName) {
   const pdfDoc = await PDFDocument.create();
+  pdfDoc.registerFontkit(fontkit);
   const [page] = await pdfDoc.copyPages(templateDoc, [0]);
   pdfDoc.addPage(page);
 
-  const font = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+  const cairoBoldBytes = await fs.readFile(CAIRO_BOLD_PATH);
+  const font = await pdfDoc.embedFont(cairoBoldBytes, { subset: true });
 
   let fontSize = FONT_SIZE;
   let textWidth = font.widthOfTextAtSize(studentName, fontSize);

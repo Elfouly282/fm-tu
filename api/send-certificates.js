@@ -7,6 +7,7 @@ import {
   deleteTemporaryCertificate,
 } from "../utils/generateCertificate.js";
 import { createTransporter, sendMail } from "../utils/sendMail.js";
+import { EMAIL_SUBJECT, EMAIL_MESSAGE } from "../utils/emailTemplate.js";
 
 export const config = {
   api: {
@@ -73,21 +74,11 @@ export async function processCertificateRequest(req, res) {
     return res.end();
   }
 
-  const subject = String(req.body?.subject ?? "").trim();
-  const message = String(req.body?.message ?? "").trim();
+  const subject = EMAIL_SUBJECT;
+  const message = EMAIL_MESSAGE;
 
   if (!req.file?.buffer) {
     writeEvent(res, { type: "error", message: "Excel file is required" });
-    return res.end();
-  }
-
-  if (!subject) {
-    writeEvent(res, { type: "error", message: "Email subject is required" });
-    return res.end();
-  }
-
-  if (!message) {
-    writeEvent(res, { type: "error", message: "Email message is required" });
     return res.end();
   }
 

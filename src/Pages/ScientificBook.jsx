@@ -2,7 +2,7 @@ import { motion } from "framer-motion";
 import { BookOpen, Download, ExternalLink } from "lucide-react";
 import PageShell from "../Components/Layout/PageShell";
 import PdfViewer from "../Components/PdfViewer";
-import scientificBookPdf from "../pdfs/_FMTU41_Updated_Medical_Guidelines_Scientific Book.pdf";
+import scientificBookPdf from "../pdfs/_FMTU41_Updated_Medical_Guidelines_Scientific Book (1).pdf";
 
 const BOOK_TITLE = "Scientific Book of confrence 41";
 const DOWNLOAD_NAME = "Scientific-Book-of-Conference-41.pdf";

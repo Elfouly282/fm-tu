@@ -7,7 +7,7 @@
   ],
   "functions": {
     "api/send-certificates.js": {
-      "includeFiles": "src/pdfs/Certificate*.pdf",
+      "includeFiles": "{src/pdfs/Certificate*.pdf,src/fonts/**}",
       "maxDuration": 300,
       "memory": 1024
     }

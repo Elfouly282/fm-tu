@@ -13,6 +13,17 @@ import {
 
 const STATUS_IDLE = "Idle";
 
+const EMAIL_SUBJECT = "Certificate of Attendance — FMTU 41";
+
+const EMAIL_MESSAGE = `Dear Dr.
+Thank you for your valuable participation in the 41st Annual Conference of Tanta University Faculty of Medicine (Updated Medical Guidelines).
+
+Please find attached your certificate of attendance.
+
+Should you have any questions or require any adjustments to the certificate details, please feel free to reply to this email.
+
+We look forward to welcoming you to our future events.`;
+
 function formatDuration(ms) {
   if (ms == null || Number.isNaN(ms)) return "—";
   const totalSeconds = Math.max(0, Math.round(ms / 1000));
@@ -55,8 +66,6 @@ async function readNdjsonStream(response, onEvent) {
 export default function CertificateUploader() {
   const fileInputRef = useRef(null);
   const [file, setFile] = useState(null);
-  const [subject, setSubject] = useState("");
-  const [message, setMessage] = useState("");
   const [sending, setSending] = useState(false);
   const [status, setStatus] = useState(STATUS_IDLE);
   const [progress, setProgress] = useState({ current: 0, total: 0 });
@@ -119,19 +128,9 @@ export default function CertificateUploader() {
       setError("Please upload an Excel (.xlsx) file.");
       return;
     }
-    if (!subject.trim()) {
-      setError("Please enter an email subject.");
-      return;
-    }
-    if (!message.trim()) {
-      setError("Please enter an email message.");
-      return;
-    }
 
     const formData = new FormData();
     formData.append("excel", file);
-    formData.append("subject", subject.trim());
-    formData.append("message", message.trim());
 
     const start = Date.now();
     setStartedAt(start);
@@ -237,36 +236,24 @@ export default function CertificateUploader() {
         </div>
 
         <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-5 backdrop-blur-sm sm:p-6">
-          <label htmlFor="email-subject" className="mb-3 block text-sm font-semibold text-[#e8c33a]">
+          <label className="mb-3 block text-sm font-semibold text-[#e8c33a]">
             2. Email Subject
           </label>
           <div className="relative">
             <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#B59410]/70" />
-            <input
-              id="email-subject"
-              type="text"
-              value={subject}
-              onChange={(e) => setSubject(e.target.value)}
-              disabled={sending}
-              placeholder="Certificate of Attendance — FMTU 41"
-              className="w-full rounded-xl border border-white/10 bg-[#00101f]/50 py-3 pl-10 pr-4 text-sm text-white outline-none transition-colors duration-300 placeholder:text-white/30 focus:border-[#B59410]/55 disabled:opacity-60"
-            />
+            <div className="w-full rounded-xl border border-white/10 bg-[#00101f]/50 py-3 pl-10 pr-4 text-sm text-white/80">
+              {EMAIL_SUBJECT}
+            </div>
           </div>
         </div>
 
         <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-5 backdrop-blur-sm sm:p-6">
-          <label htmlFor="email-message" className="mb-3 block text-sm font-semibold text-[#e8c33a]">
+          <label className="mb-3 block text-sm font-semibold text-[#e8c33a]">
             3. Email Message
           </label>
-          <textarea
-            id="email-message"
-            rows={6}
-            value={message}
-            onChange={(e) => setMessage(e.target.value)}
-            disabled={sending}
-            placeholder={"Dear Participant,\n\nPlease find attached your certificate of attendance.\n\nBest regards"}
-            className="w-full resize-y rounded-xl border border-white/10 bg-[#00101f]/50 px-4 py-3 text-sm leading-relaxed text-white outline-none transition-colors duration-300 placeholder:text-white/30 focus:border-[#B59410]/55 disabled:opacity-60"
-          />
+          <div className="w-full whitespace-pre-wrap rounded-xl border border-white/10 bg-[#00101f]/50 px-4 py-3 text-sm leading-relaxed text-white/80">
+            {EMAIL_MESSAGE}
+          </div>
         </div>
 
         <motion.button
