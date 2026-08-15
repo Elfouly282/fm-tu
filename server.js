@@ -17,6 +17,10 @@ app.use(
   })
 );
 
+// Serve the built React app (after running `npm run build`)
+const distPath = path.join(__dirname, "dist");
+app.use(express.static(distPath));
+
 app.post("/api/send-certificates", (req, res) => {
   processCertificateRequest(req, res).catch((error) => {
     console.error("Certificate sender error:", error);
@@ -37,11 +41,11 @@ app.post("/api/send-certificates", (req, res) => {
 app.get("/api/health", (_req, res) => {
   const smtpReady = Boolean(
     process.env.SMTP_HOST &&
-      process.env.SMTP_PORT &&
-      process.env.SMTP_USER &&
-      process.env.SMTP_PASS &&
-      process.env.FROM_EMAIL &&
-      !String(process.env.SMTP_PASS).includes("PASTE_APP_PASSWORD")
+    process.env.SMTP_PORT &&
+    process.env.SMTP_USER &&
+    process.env.SMTP_PASS &&
+    process.env.FROM_EMAIL &&
+    !String(process.env.SMTP_PASS).includes("PASTE_APP_PASSWORD")
   );
 
   res.json({
@@ -50,6 +54,11 @@ app.get("/api/health", (_req, res) => {
     smtpReady,
     smtpUser: process.env.SMTP_USER || null,
   });
+});
+
+// Fallback: serve index.html for all non-API routes (React Router support)
+app.get("*", (_req, res) => {
+  res.sendFile(path.join(distPath, "index.html"));
 });
 
 app.listen(PORT, () => {
