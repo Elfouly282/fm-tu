@@ -57,7 +57,8 @@ app.get("/api/health", (_req, res) => {
 });
 
 // Fallback: serve index.html for all non-API routes (React Router support)
-app.get("*", (_req, res) => {
+// Express 5 requires named wildcard parameters instead of bare "*"
+app.get(/^(?!\/api\/).*$/, (_req, res) => {
   res.sendFile(path.join(distPath, "index.html"));
 });
 
