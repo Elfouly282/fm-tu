@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
+  AlertTriangle,
   CheckCircle2,
   Clock3,
   FileSpreadsheet,
@@ -151,40 +152,60 @@ export default function CertificateUploader() {
       }
 
       let finalReport = null;
+      let lastProgress = { current: 0, total: 0 };
+      let failedCount = 0;
 
-      await readNdjsonStream(response, (event) => {
-        if (event.type === "error") {
-          throw new Error(event.message || "Certificate sending failed");
+      await readNdjsonStream(response, (evt) => {
+        if (evt.type === "error") {
+          throw new Error(evt.message || "Certificate sending failed");
         }
 
-        if (event.type === "status" || event.type === "progress" || event.type === "item_error") {
-          setStatus(event.message || STATUS_IDLE);
+        if (evt.type === "status" || evt.type === "progress" || evt.type === "item_error") {
+          setStatus(evt.message || STATUS_IDLE);
         }
 
-        if (event.type === "progress" || event.type === "item_error") {
-          setProgress({
-            current: event.current ?? 0,
-            total: event.total ?? 0,
-          });
+        if (evt.type === "progress" || evt.type === "item_error") {
+          lastProgress = { current: evt.current ?? 0, total: evt.total ?? 0 };
+          setProgress(lastProgress);
           setLiveStudent({
-            name: event.studentName,
-            email: event.studentEmail,
+            name: evt.studentName,
+            email: evt.studentEmail,
           });
+          if (evt.type === "item_error") {
+            failedCount += 1;
+          }
         }
 
-        if (event.type === "done") {
-          setStatus(event.message || "Completed.");
-          finalReport = event.report;
-          setReport(event.report);
+        if (evt.type === "done") {
+          setStatus(evt.message || "Completed.");
+          finalReport = evt.report;
+          setReport(evt.report);
           setProgress({
-            current: event.report?.total ?? 0,
-            total: event.report?.total ?? 0,
+            current: evt.report?.total ?? 0,
+            total: evt.report?.total ?? 0,
           });
         }
       });
 
+      // If the server timed out before sending "done", build a partial report
+      // from the progress events we already received so the UI still shows results.
       if (!finalReport) {
-        throw new Error("No final report received from the server");
+        const partialTotal = lastProgress.total || 0;
+        const partialSuccess = lastProgress.current - failedCount;
+        const partialReport = {
+          total: partialTotal,
+          success: Math.max(0, partialSuccess),
+          failed: failedCount,
+          failedEmails: [],
+          processingTimeMs: Date.now() - start,
+          partial: true,
+        };
+        setReport(partialReport);
+        setProgress({ current: partialTotal, total: partialTotal });
+        setError(
+          "The server connection closed before the final report arrived (likely a timeout). " +
+          `Processed ${lastProgress.current}/${partialTotal} students based on live updates.`
+        );
       }
     } catch (err) {
       setError(err.message || "Something went wrong while sending certificates");
@@ -305,6 +326,8 @@ export default function CertificateUploader() {
                 <div className="flex items-start gap-3 rounded-xl border border-white/10 bg-[#00101f]/45 px-4 py-3">
                   {sending ? (
                     <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-[#B59410]" />
+                  ) : report?.partial ? (
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-yellow-400" />
                   ) : report ? (
                     <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
                   ) : (
@@ -355,7 +378,15 @@ export default function CertificateUploader() {
 
             {report && (
               <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-5 backdrop-blur-sm sm:p-6">
-                <h3 className="mb-4 text-sm font-semibold text-[#e8c33a]">7. Final Report</h3>
+                <h3 className="mb-4 text-sm font-semibold text-[#e8c33a]">
+                  7. {report.partial ? "Partial Report (Server Timeout)" : "Final Report"}
+                </h3>
+                {report.partial && (
+                  <p className="mb-4 rounded-xl border border-yellow-400/25 bg-yellow-500/10 px-4 py-3 text-xs text-yellow-200">
+                    ⚠ The server timed out before completing. The numbers below are based on live
+                    progress updates and may not be 100% accurate.
+                  </p>
+                )}
 
                 <div className="mb-4 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
                   <div className="rounded-xl border border-white/10 bg-[#00101f]/40 px-3 py-3">
