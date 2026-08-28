@@ -4,6 +4,7 @@ import dotenv from "dotenv";
 import express from "express";
 import cors from "cors";
 import { processCertificateRequest } from "./api/send-certificates.js";
+import singleCertHandler from "./api/send-single-certificate.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.join(__dirname, ".env") });
@@ -34,6 +35,15 @@ app.post("/api/send-certificates", (req, res) => {
         })}\n`
       );
       res.end();
+    }
+  });
+});
+
+app.post("/api/send-single-certificate", (req, res) => {
+  singleCertHandler(req, res).catch((error) => {
+    console.error("Single certificate sender error:", error);
+    if (!res.headersSent) {
+      res.status(500).json({ error: error.message || "Internal server error" });
     }
   });
 });
