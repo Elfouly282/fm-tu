@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
+import * as XLSX from "xlsx";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -11,8 +12,6 @@ import {
   Upload,
   XCircle,
 } from "lucide-react";
-
-const STATUS_IDLE = "Idle";
 
 const EMAIL_SUBJECT = "Certificate of Attendance — FMTU 41";
 
@@ -34,199 +33,161 @@ function formatDuration(ms) {
   return `${minutes}m ${seconds}s`;
 }
 
-async function readNdjsonStream(response, onEvent) {
-  if (!response.body) {
-    throw new Error("Streaming response is not supported in this browser");
-  }
+/**
+ * Read an .xlsx buffer and return [{name, email}]
+ */
+function parseExcel(arrayBuffer) {
+  const workbook = XLSX.read(new Uint8Array(arrayBuffer), { type: "array" });
+  const sheet = workbook.Sheets[workbook.SheetNames[0]];
+  if (!sheet) return [];
 
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
+  const rows = XLSX.utils.sheet_to_json(sheet, {
+    header: 1,
+    defval: "",
+    blankrows: false,
+  });
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split("\n");
-    buffer = lines.pop() ?? "";
-
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed) continue;
-      onEvent(JSON.parse(trimmed));
-    }
-  }
-
-  const leftover = buffer.trim();
-  if (leftover) {
-    onEvent(JSON.parse(leftover));
-  }
+  return rows
+    .map((row) => ({
+      name: String(row[0] ?? "").trim(),
+      email: String(row[1] ?? "").trim(),
+    }))
+    .filter(({ name, email }) => name && email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email));
 }
 
 export default function CertificateUploader() {
   const fileInputRef = useRef(null);
+  const abortRef = useRef(null);
+
   const [file, setFile] = useState(null);
   const [sending, setSending] = useState(false);
-  const [status, setStatus] = useState(STATUS_IDLE);
-  const [progress, setProgress] = useState({ current: 0, total: 0 });
-  const [liveStudent, setLiveStudent] = useState(null);
-  const [error, setError] = useState("");
-  const [report, setReport] = useState(null);
-  const [startedAt, setStartedAt] = useState(null);
-  const [elapsedMs, setElapsedMs] = useState(null);
-  const [now, setNow] = useState(Date.now());
 
-  useEffect(() => {
-    if (!sending) return undefined;
-    const id = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, [sending]);
+  // progress
+  const [current, setCurrent] = useState(0);
+  const [total, setTotal] = useState(0);
+  const [liveStudent, setLiveStudent] = useState(null);
+  const [statusMsg, setStatusMsg] = useState("");
+
+  // results
+  const [successCount, setSuccessCount] = useState(0);
+  const [failedEmails, setFailedEmails] = useState([]);
+  const [elapsedMs, setElapsedMs] = useState(null);
+  const [finished, setFinished] = useState(false);
+  const [error, setError] = useState("");
 
   const progressPercent = useMemo(() => {
-    if (!progress.total) {
-      if (sending) return 8;
-      return 0;
-    }
-    return Math.min(100, Math.round((progress.current / progress.total) * 100));
-  }, [progress, sending]);
+    if (!total) return sending ? 5 : 0;
+    return Math.min(100, Math.round((current / total) * 100));
+  }, [current, total, sending]);
 
-  const stats = useMemo(() => {
-    const total = report?.total ?? progress.total ?? 0;
-    const success = report?.success ?? 0;
-    const failed = report?.failed ?? 0;
-    const processingTime = report?.processingTimeMs ?? elapsedMs;
-
-    return [
-      { label: "Total Students", value: total, icon: FileSpreadsheet },
-      { label: "Successfully Sent", value: success, icon: CheckCircle2 },
-      { label: "Failed", value: failed, icon: XCircle },
-      { label: "Processing Time", value: formatDuration(processingTime), icon: Clock3 },
-    ];
-  }, [report, progress.total, elapsedMs]);
-
-  function resetResults() {
-    setError("");
-    setReport(null);
+  function resetState() {
+    setCurrent(0);
+    setTotal(0);
     setLiveStudent(null);
-    setProgress({ current: 0, total: 0 });
+    setStatusMsg("");
+    setSuccessCount(0);
+    setFailedEmails([]);
     setElapsedMs(null);
-    setStatus(STATUS_IDLE);
-  }
-
-  function onFileChange(event) {
-    const next = event.target.files?.[0] ?? null;
-    setFile(next);
-    resetResults();
-  }
-
-  async function handleSend(event) {
-    event.preventDefault();
+    setFinished(false);
     setError("");
-    setReport(null);
+  }
 
+  function onFileChange(e) {
+    setFile(e.target.files?.[0] ?? null);
+    resetState();
+  }
+
+  async function handleSend(e) {
+    e.preventDefault();
     if (!file) {
       setError("Please upload an Excel (.xlsx) file.");
       return;
     }
 
-    const formData = new FormData();
-    formData.append("excel", file);
-
-    const start = Date.now();
-    setStartedAt(start);
+    resetState();
     setSending(true);
-    setStatus("Reading Excel...");
-    setProgress({ current: 0, total: 0 });
-    setLiveStudent(null);
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const startedAt = Date.now();
 
     try {
-      const response = await fetch("/api/send-certificates", {
-        method: "POST",
-        body: formData,
-      });
+      // 1. Read Excel entirely on the client
+      setStatusMsg("Reading Excel…");
+      const arrayBuffer = await file.arrayBuffer();
+      const students = parseExcel(arrayBuffer);
 
-      if (!response.ok && !response.body) {
-        const payload = await response.json().catch(() => ({}));
-        throw new Error(payload.error || `Request failed (${response.status})`);
+      if (students.length === 0) {
+        setError("No valid students found in the Excel file.");
+        return;
       }
 
-      let finalReport = null;
-      let lastProgress = { current: 0, total: 0 };
-      let failedCount = 0;
+      setTotal(students.length);
 
-      await readNdjsonStream(response, (evt) => {
-        if (evt.type === "error") {
-          throw new Error(evt.message || "Certificate sending failed");
-        }
+      let ok = 0;
+      const failed = [];
 
-        if (evt.type === "status" || evt.type === "progress" || evt.type === "item_error") {
-          setStatus(evt.message || STATUS_IDLE);
-        }
+      // 2. Send ONE request per student
+      for (let i = 0; i < students.length; i++) {
+        if (controller.signal.aborted) break;
 
-        if (evt.type === "progress" || evt.type === "item_error") {
-          lastProgress = { current: evt.current ?? 0, total: evt.total ?? 0 };
-          setProgress(lastProgress);
-          setLiveStudent({
-            name: evt.studentName,
-            email: evt.studentEmail,
+        const student = students[i];
+        setCurrent(i + 1);
+        setLiveStudent(student);
+        setStatusMsg(`Sending certificate ${i + 1}/${students.length}…`);
+
+        const form = new FormData();
+        form.append("name", student.name);
+        form.append("email", student.email);
+
+        try {
+          const res = await fetch("/api/send-single-certificate", {
+            method: "POST",
+            body: form,
+            signal: controller.signal,
           });
-          if (evt.type === "item_error") {
-            failedCount += 1;
+
+          if (!res.ok) {
+            const payload = await res.json().catch(() => ({}));
+            throw new Error(payload.error || `HTTP ${res.status}`);
           }
-        }
 
-        if (evt.type === "done") {
-          setStatus(evt.message || "Completed.");
-          finalReport = evt.report;
-          setReport(evt.report);
-          setProgress({
-            current: evt.report?.total ?? 0,
-            total: evt.report?.total ?? 0,
-          });
+          ok += 1;
+          setSuccessCount(ok);
+        } catch (err) {
+          if (err.name === "AbortError") break;
+          failed.push({ name: student.name, email: student.email, reason: err.message });
+          setFailedEmails([...failed]);
         }
-      });
-
-      // If the server timed out before sending "done", build a partial report
-      // from the progress events we already received so the UI still shows results.
-      if (!finalReport) {
-        const partialTotal = lastProgress.total || 0;
-        const partialSuccess = lastProgress.current - failedCount;
-        const partialReport = {
-          total: partialTotal,
-          success: Math.max(0, partialSuccess),
-          failed: failedCount,
-          failedEmails: [],
-          processingTimeMs: Date.now() - start,
-          partial: true,
-        };
-        setReport(partialReport);
-        setProgress({ current: partialTotal, total: partialTotal });
-        setError(
-          "The server connection closed before the final report arrived (likely a timeout). " +
-          `Processed ${lastProgress.current}/${partialTotal} students based on live updates.`
-        );
       }
+
+      setStatusMsg(controller.signal.aborted ? "Cancelled." : "Completed.");
+      setFinished(true);
     } catch (err) {
-      setError(err.message || "Something went wrong while sending certificates");
-      setStatus("Failed");
+      setError(err.message || "Something went wrong");
+      setStatusMsg("Failed.");
     } finally {
-      setElapsedMs(Date.now() - start);
+      setElapsedMs(Date.now() - startedAt);
       setSending(false);
-      setStartedAt(null);
+      abortRef.current = null;
     }
   }
+
+  function handleCancel() {
+    abortRef.current?.abort();
+    setStatusMsg("Cancelling…");
+  }
+
+  const showResults = sending || finished || error;
 
   return (
     <div className="mx-auto w-full max-w-4xl" dir="ltr">
       <form onSubmit={handleSend} className="mx-auto w-full space-y-6">
-        <div
-          className="relative overflow-hidden rounded-2xl border border-white/10 bg-white/[0.03] p-5 backdrop-blur-sm sm:p-6"
-        >
+        {/* Upload */}
+        <div className="relative overflow-hidden rounded-2xl border border-white/10 bg-white/[0.03] p-5 backdrop-blur-sm sm:p-6">
           <label className="mb-3 block text-sm font-semibold text-[#e8c33a]">
             1. Upload Excel (.xlsx)
           </label>
-
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
@@ -245,7 +206,6 @@ export default function CertificateUploader() {
               </p>
             </div>
           </button>
-
           <input
             ref={fileInputRef}
             type="file"
@@ -256,6 +216,7 @@ export default function CertificateUploader() {
           />
         </div>
 
+        {/* Subject */}
         <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-5 backdrop-blur-sm sm:p-6">
           <label className="mb-3 block text-sm font-semibold text-[#e8c33a]">
             2. Email Subject
@@ -268,6 +229,7 @@ export default function CertificateUploader() {
           </div>
         </div>
 
+        {/* Message */}
         <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-5 backdrop-blur-sm sm:p-6">
           <label className="mb-3 block text-sm font-semibold text-[#e8c33a]">
             3. Email Message
@@ -277,38 +239,55 @@ export default function CertificateUploader() {
           </div>
         </div>
 
-        <motion.button
-          type="submit"
-          disabled={sending}
-          whileHover={sending ? undefined : { y: -2 }}
-          whileTap={sending ? undefined : { scale: 0.98 }}
-          className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#B59410]/50 bg-[#B59410]/15 px-5 py-3.5 text-sm font-bold tracking-wide text-[#e8c33a] transition-colors duration-300 hover:bg-[#B59410]/25 disabled:cursor-not-allowed disabled:opacity-60"
-        >
-          {sending ? (
-            <>
-              <Loader2 className="h-4 w-4 animate-spin" />
-              Sending Certificates...
-            </>
-          ) : (
-            <>
-              <Send className="h-4 w-4" />
-              Send Certificates
-            </>
+        {/* Actions */}
+        <div className="flex gap-3">
+          <motion.button
+            type="submit"
+            disabled={sending}
+            whileHover={sending ? undefined : { y: -2 }}
+            whileTap={sending ? undefined : { scale: 0.98 }}
+            className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-[#B59410]/50 bg-[#B59410]/15 px-5 py-3.5 text-sm font-bold tracking-wide text-[#e8c33a] transition-colors duration-300 hover:bg-[#B59410]/25 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {sending ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Sending Certificates…
+              </>
+            ) : (
+              <>
+                <Send className="h-4 w-4" />
+                Send Certificates
+              </>
+            )}
+          </motion.button>
+
+          {sending && (
+            <motion.button
+              type="button"
+              initial={{ opacity: 0, scale: 0.9 }}
+              animate={{ opacity: 1, scale: 1 }}
+              onClick={handleCancel}
+              className="rounded-xl border border-red-400/40 bg-red-500/10 px-5 py-3.5 text-sm font-bold text-red-300 transition-colors hover:bg-red-500/20"
+            >
+              Cancel
+            </motion.button>
           )}
-        </motion.button>
+        </div>
       </form>
 
+      {/* Results */}
       <AnimatePresence>
-        {(sending || report || error) && (
+        {showResults && (
           <motion.div
             initial={{ opacity: 0, y: 16 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 8 }}
             className="mt-8 space-y-5"
           >
+            {/* Progress */}
             <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-5 backdrop-blur-sm sm:p-6">
               <div className="mb-3 flex items-center justify-between gap-3">
-                <h3 className="text-sm font-semibold text-[#e8c33a]">5. Progress Bar</h3>
+                <h3 className="text-sm font-semibold text-[#e8c33a]">5. Progress</h3>
                 <span className="text-xs font-semibold text-white/50">{progressPercent}%</span>
               </div>
 
@@ -321,31 +300,25 @@ export default function CertificateUploader() {
                 />
               </div>
 
+              {/* Live status */}
               <div className="mt-5">
                 <h3 className="mb-2 text-sm font-semibold text-[#e8c33a]">6. Live Status</h3>
                 <div className="flex items-start gap-3 rounded-xl border border-white/10 bg-[#00101f]/45 px-4 py-3">
                   {sending ? (
                     <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-[#B59410]" />
-                  ) : report?.partial ? (
-                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-yellow-400" />
-                  ) : report ? (
+                  ) : finished && failedEmails.length === 0 ? (
                     <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+                  ) : finished && failedEmails.length > 0 ? (
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-yellow-400" />
                   ) : (
                     <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
                   )}
                   <div>
-                    <p className="text-sm font-semibold text-white">{status}</p>
+                    <p className="text-sm font-semibold text-white">{statusMsg}</p>
                     {liveStudent && (
                       <p className="mt-1 text-xs text-white/50">
                         {liveStudent.name} · {liveStudent.email}
-                        {progress.total > 0
-                          ? ` · ${progress.current}/${progress.total}`
-                          : ""}
-                      </p>
-                    )}
-                    {startedAt && sending && (
-                      <p className="mt-1 text-xs text-white/35">
-                        Elapsed {formatDuration(now - startedAt)}
+                        {total > 0 ? ` · ${current}/${total}` : ""}
                       </p>
                     )}
                   </div>
@@ -353,14 +326,21 @@ export default function CertificateUploader() {
               </div>
             </div>
 
+            {/* Error banner */}
             {error && (
               <div className="rounded-2xl border border-red-400/30 bg-red-500/10 px-5 py-4 text-sm text-red-200">
                 {error}
               </div>
             )}
 
+            {/* Stats */}
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              {stats.map(({ label, value, icon: Icon }) => (
+              {[
+                { label: "Total Students", value: total || "—", icon: FileSpreadsheet },
+                { label: "Successfully Sent", value: successCount, icon: CheckCircle2 },
+                { label: "Failed", value: failedEmails.length, icon: XCircle },
+                { label: "Processing Time", value: formatDuration(elapsedMs), icon: Clock3 },
+              ].map(({ label, value, icon: Icon }) => (
                 <div
                   key={label}
                   className="rounded-2xl border border-white/10 bg-white/[0.03] px-4 py-4 backdrop-blur-sm"
@@ -376,84 +356,46 @@ export default function CertificateUploader() {
               ))}
             </div>
 
-            {report && (
+            {/* Final report */}
+            {finished && (
               <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-5 backdrop-blur-sm sm:p-6">
-                <h3 className="mb-4 text-sm font-semibold text-[#e8c33a]">
-                  7. {report.partial ? "Partial Report (Server Timeout)" : "Final Report"}
-                </h3>
-                {report.partial && (
-                  <p className="mb-4 rounded-xl border border-yellow-400/25 bg-yellow-500/10 px-4 py-3 text-xs text-yellow-200">
-                    ⚠ The server timed out before completing. The numbers below are based on live
-                    progress updates and may not be 100% accurate.
-                  </p>
-                )}
+                <h3 className="mb-4 text-sm font-semibold text-[#e8c33a]">7. Final Report</h3>
 
                 <div className="mb-4 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
-                  <div className="rounded-xl border border-white/10 bg-[#00101f]/40 px-3 py-3">
-                    <p className="text-white/45">Total</p>
-                    <p className="mt-1 text-lg font-bold text-white">{report.total}</p>
-                  </div>
-                  <div className="rounded-xl border border-white/10 bg-[#00101f]/40 px-3 py-3">
-                    <p className="text-white/45">Success</p>
-                    <p className="mt-1 text-lg font-bold text-emerald-400">{report.success}</p>
-                  </div>
-                  <div className="rounded-xl border border-white/10 bg-[#00101f]/40 px-3 py-3">
-                    <p className="text-white/45">Failed</p>
-                    <p className="mt-1 text-lg font-bold text-red-300">{report.failed}</p>
-                  </div>
-                  <div className="rounded-xl border border-white/10 bg-[#00101f]/40 px-3 py-3">
-                    <p className="text-white/45">Time</p>
-                    <p className="mt-1 text-lg font-bold text-white">
-                      {formatDuration(report.processingTimeMs)}
-                    </p>
-                  </div>
+                  {[
+                    { label: "Total", value: total, className: "text-white" },
+                    { label: "Success", value: successCount, className: "text-emerald-400" },
+                    { label: "Failed", value: failedEmails.length, className: "text-red-300" },
+                    { label: "Time", value: formatDuration(elapsedMs), className: "text-white" },
+                  ].map(({ label, value, className }) => (
+                    <div
+                      key={label}
+                      className="rounded-xl border border-white/10 bg-[#00101f]/40 px-3 py-3"
+                    >
+                      <p className="text-white/45">{label}</p>
+                      <p className={`mt-1 text-lg font-bold ${className}`}>{value}</p>
+                    </div>
+                  ))}
                 </div>
 
-                <div className="overflow-x-auto rounded-xl border border-white/10">
-                  <table className="min-w-full text-left text-sm">
-                    <thead className="bg-[#00101f]/70 text-xs uppercase tracking-wide text-[#B59410]">
-                      <tr>
-                        <th className="px-4 py-3 font-semibold">Metric</th>
-                        <th className="px-4 py-3 font-semibold">Value</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-white/5 text-white/80">
-                      <tr>
-                        <td className="px-4 py-3">Total</td>
-                        <td className="px-4 py-3 font-semibold text-white">{report.total}</td>
-                      </tr>
-                      <tr>
-                        <td className="px-4 py-3">Successfully Sent</td>
-                        <td className="px-4 py-3 font-semibold text-emerald-400">{report.success}</td>
-                      </tr>
-                      <tr>
-                        <td className="px-4 py-3">Failed</td>
-                        <td className="px-4 py-3 font-semibold text-red-300">{report.failed}</td>
-                      </tr>
-                      <tr>
-                        <td className="px-4 py-3">Processing Time</td>
-                        <td className="px-4 py-3 font-semibold text-white">
-                          {formatDuration(report.processingTimeMs)}
-                        </td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-
-                {report.failedEmails?.length > 0 && (
+                {failedEmails.length > 0 && (
                   <div className="mt-5 overflow-x-auto rounded-xl border border-red-400/20">
                     <table className="min-w-full text-left text-sm">
                       <thead className="bg-red-500/10 text-xs uppercase tracking-wide text-red-200">
                         <tr>
                           <th className="px-4 py-3 font-semibold">#</th>
-                          <th className="px-4 py-3 font-semibold">Failed Email</th>
+                          <th className="px-4 py-3 font-semibold">Name</th>
+                          <th className="px-4 py-3 font-semibold">Email</th>
+                          <th className="px-4 py-3 font-semibold">Reason</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-white/5 text-white/80">
-                        {report.failedEmails.map((email, index) => (
-                          <tr key={`${email}-${index}`}>
-                            <td className="px-4 py-3 text-white/45">{index + 1}</td>
+                        {failedEmails.map(({ name, email, reason }, idx) => (
+                          <tr key={`${email}-${idx}`}>
+                            <td className="px-4 py-3 text-white/45">{idx + 1}</td>
+                            <td className="px-4 py-3">{name}</td>
                             <td className="px-4 py-3">{email}</td>
+                            <td className="px-4 py-3 text-red-300">{reason}</td>
                           </tr>
                         ))}
                       </tbody>

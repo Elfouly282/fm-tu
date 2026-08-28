@@ -6,9 +6,9 @@
     }
   ],
   "functions": {
-    "api/send-certificates.js": {
+    "api/send-single-certificate.js": {
       "includeFiles": "{src/pdfs/Certificate*.pdf,src/fonts/**}",
-      "maxDuration": 300,
+      "maxDuration": 60,
       "memory": 1024
     }
   }
